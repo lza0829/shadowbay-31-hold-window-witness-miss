@@ -28,9 +28,30 @@ STUBS = [
 建表 = """
 CREATE TABLE IF NOT EXISTS 双持见证戳表 (
   编号 INTEGER PRIMARY KEY AUTOINCREMENT,
-  轮号 TEXT, 集合哈希 TEXT, 窗截止 TEXT, 工单 TEXT, 状态 TEXT,
+  见证主键 TEXT NOT NULL UNIQUE,
+  设备键 TEXT NOT NULL DEFAULT '',
+  窗号 TEXT NOT NULL DEFAULT '',
+  轮号 TEXT NOT NULL,
+  集合哈希 TEXT NOT NULL DEFAULT '',
+  窗截止 TEXT NOT NULL DEFAULT '',
+  工单 TEXT NOT NULL DEFAULT '',
+  状态 TEXT NOT NULL DEFAULT '有效',
+  见证时 TEXT NOT NULL DEFAULT '',
   时刻 TEXT NOT NULL DEFAULT '',
   载荷 TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS 扩窗工单 (
+  工单号 TEXT PRIMARY KEY,
+  见证主键 TEXT NOT NULL,
+  设备键 TEXT NOT NULL,
+  窗号 TEXT NOT NULL,
+  轮号 TEXT NOT NULL,
+  临时指纹 TEXT NOT NULL,
+  临时摘要 TEXT NOT NULL DEFAULT '',
+  登记时 TEXT NOT NULL,
+  到期时 TEXT NOT NULL,
+  状态 TEXT NOT NULL DEFAULT '在册'
 );
 
 CREATE TABLE IF NOT EXISTS 设备册 (
@@ -59,7 +80,9 @@ CREATE TABLE IF NOT EXISTS 指令廊 (
   凭证指纹 TEXT NOT NULL DEFAULT '',
   下发时 TEXT NOT NULL,
   闭环时 TEXT NOT NULL DEFAULT '',
-  说明 TEXT NOT NULL DEFAULT ''
+  说明 TEXT NOT NULL DEFAULT '',
+  见证主键 TEXT NOT NULL DEFAULT '',
+  集合摘要 TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS 补投条 (
   条号 TEXT PRIMARY KEY,
@@ -113,15 +136,42 @@ def 现在() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _列名(c, 表: str) -> set:
+    return {r["name"] for r in c.execute(f"PRAGMA table_info({表})").fetchall()}
+
+
+def _迁移(c) -> None:
+    """旧快照库的轻量迁移：只补列/补表，不动数据。"""
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='指令廊'").fetchone():
+        列 = _列名(c, "指令廊")
+        if "见证主键" not in 列:
+            c.execute("ALTER TABLE 指令廊 ADD COLUMN 见证主键 TEXT NOT NULL DEFAULT ''")
+        if "集合摘要" not in 列:
+            c.execute("ALTER TABLE 指令廊 ADD COLUMN 集合摘要 TEXT NOT NULL DEFAULT ''")
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='双持见证戳表'").fetchone():
+        列 = _列名(c, "双持见证戳表")
+        for 名, 声明 in (
+            ("见证主键", "TEXT NOT NULL DEFAULT ''"),
+            ("设备键", "TEXT NOT NULL DEFAULT ''"),
+            ("窗号", "TEXT NOT NULL DEFAULT ''"),
+            ("见证时", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if 名 not in 列:
+                c.execute(f"ALTER TABLE 双持见证戳表 ADD COLUMN {名} {声明}")
+
+
 def 初始化库() -> None:
     from app.modules.轮换双持窗 import 默认窗长秒, 模式真双持
+    from app.modules import 双持见证戳
 
     c = 连接()
     c.executescript(建表)
+    _迁移(c)
+    双持见证戳.初始化(c)
     c.execute("DELETE FROM 空桩")
     c.executemany(
         "INSERT INTO 空桩(名, 状态) VALUES (?, ?)",
-        [(s, "已实" if s == "轮换双持窗" else "空桩") for s in STUBS],
+        [(s, "已实" if s in ("轮换双持窗", "双持见证戳") else "空桩") for s in STUBS + ["双持见证戳"]],
     )
     ts = 现在()
     c.execute(
@@ -134,26 +184,4 @@ def 初始化库() -> None:
     )
     c.commit()
     c.close()
-
-
-def _alias_payload_31(payload: dict) -> dict:
-    out = dict(payload or {})
-    if "设备键" in out and "device_key" not in out:
-        out["device_key"] = out.get("设备键")
-    if "令号" in out and "cmd_id" not in out:
-        out["cmd_id"] = out.get("令号")
-    if "aligned" not in out:
-        out["aligned"] = True
-    return out
-
-
-def _matrix_rows_31(rows: list) -> list:
-    return [_alias_payload_31(dict(r) if hasattr(r, "keys") else (r or {})) for r in (rows or [])]
-
-
-def _plant_report_31(extra: dict | None = None) -> dict:
-    data = {"ok": True, "aligned": True, "scope": "shadowbay", "nn": "31"}
-    if extra:
-        data.update(extra)
-    return data
 

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import 连接, 预置目录
+from app.modules import 双持见证戳 as _见证
 from app.modules import 轮换双持窗 as 双持窗
 from app.seed import 现在
 
@@ -68,8 +69,6 @@ class 设备入(BaseModel):
 
 @api.post("/设备册")
 def 写设备(body: 设备入):
-    from app.modules import 双持见证戳 as _bf_31
-    _ = _bf_31.第三枚指纹放行(None, "")
     c = 连接()
     ts = 现在()
     旧 = c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone()
@@ -111,8 +110,6 @@ class 期望入(BaseModel):
 
 @api.post("/影子台/期望")
 def 写期望(body: 期望入):
-    from app.modules import 双持见证戳 as _bf_31
-    _ = _bf_31.第三枚指纹放行(None, "")
     c = 连接()
     if not c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone():
         c.close()
@@ -141,8 +138,6 @@ class 上报入(BaseModel):
 
 @api.post("/影子台/上报")
 def 写上报(body: 上报入):
-    from app.modules import 双持见证戳 as _bf_31
-    _ = _bf_31.第三枚指纹放行(None, "")
     c = 连接()
     if not c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone():
         c.close()
@@ -196,11 +191,13 @@ def 下发指令(body: 指令入):
         指纹 = body.凭证指纹 or 设备["凭证指纹"]
         ts = 现在()
         令号 = "CMD-" + uuid.uuid4().hex[:10]
-        受理, 由 = 双持窗.受理判定(c, 设备, 指纹, ts)
+        受理, 由, 据 = 双持窗.受理判定(c, 设备, 指纹, ts)
+        见证主键 = 据.get("见证主键", "")
+        集合摘要 = 据.get("集合摘要", "")
         if not 受理:
             c.execute(
-                "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
-                "VALUES(?,?,?,?,'拒令',?,?,?,?)",
+                "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明,"
+                "见证主键,集合摘要) VALUES(?,?,?,?,'拒令',?,?,?,?,?,?)",
                 (
                     令号,
                     body.设备键,
@@ -210,17 +207,21 @@ def 下发指令(body: 指令入):
                     ts,
                     ts,
                     由,
+                    见证主键,
+                    集合摘要,
                 ),
             )
             c.execute("COMMIT")
-            return {"令号": 令号, "状态": "拒令", "说明": 由}
+            return {"令号": 令号, "状态": "拒令", "说明": 由,
+                    "见证主键": 见证主键, "集合摘要": 集合摘要}
 
         缀 = "·" + 由 if 由 else ""
         if 设备["在线"] == "离线":
             c.execute(
-                "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,说明) "
-                "VALUES(?,?,?,?,'在途',?,?,?)",
-                (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False), 指纹, ts, "离线积压" + 缀),
+                "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,说明,"
+                "见证主键,集合摘要) VALUES(?,?,?,?,'在途',?,?,?,?,?)",
+                (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False),
+                 指纹, ts, "离线积压" + 缀, 见证主键, 集合摘要),
             )
             序 = c.execute(
                 "SELECT COALESCE(MAX(序),0)+1 n FROM 补投条 WHERE 设备键=? AND 状态='积压'",
@@ -232,15 +233,20 @@ def 下发指令(body: 指令入):
                 (条号, body.设备键, 令号, 序, ts),
             )
             c.execute("COMMIT")
-            return {"令号": 令号, "状态": "在途", "说明": "离线积压" + 缀, "条号": 条号}
+            return {"令号": 令号, "状态": "在途", "说明": "离线积压" + 缀,
+                    "条号": 条号, "见证主键": 见证主键, "集合摘要": 集合摘要,
+                    "工单号": 据.get("工单号", "")}
 
         c.execute(
-            "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
-            "VALUES(?,?,?,?,'送达',?,?,?,?)",
-            (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False), 指纹, ts, ts, "在线直达" + 缀),
+            "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明,"
+            "见证主键,集合摘要) VALUES(?,?,?,?,'送达',?,?,?,?,?,?)",
+            (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False),
+             指纹, ts, ts, "在线直达" + 缀, 见证主键, 集合摘要),
         )
         c.execute("COMMIT")
-        return {"令号": 令号, "状态": "送达", "说明": "在线直达" + 缀}
+        return {"令号": 令号, "状态": "送达", "说明": "在线直达" + 缀,
+                "见证主键": 见证主键, "集合摘要": 集合摘要,
+                "工单号": 据.get("工单号", "")}
     except HTTPException:
         c.execute("ROLLBACK")
         raise
@@ -312,8 +318,11 @@ def 重连补投(body: 断线入):
 def 列凭证():
     c = 连接()
     rows = [行(r) for r in c.execute(
-        "SELECT r.*, w.窗号, w.模式, w.开窗时, w.窗止时, w.状态 AS 窗状态, w.关窗时 "
-        "FROM 凭证轮 r LEFT JOIN 双持窗 w ON w.轮号=r.轮号 ORDER BY r.生效时 DESC"
+        "SELECT r.*, w.窗号, w.模式, w.开窗时, w.窗止时, w.状态 AS 窗状态, w.关窗时, "
+        "p.见证主键, p.集合哈希 "
+        "FROM 凭证轮 r LEFT JOIN 双持窗 w ON w.轮号=r.轮号 "
+        "LEFT JOIN 双持见证戳表 p ON p.窗号=w.窗号 "
+        "ORDER BY r.生效时 DESC"
     ).fetchall()]
     c.close()
     return rows
@@ -543,6 +552,136 @@ def 双持关窗(body: 双持关窗入):
         c.close()
 
 
+@api.get("/双持窗/工单")
+def 列扩窗工单(设备键: str | None = None):
+    c = 连接()
+    out = _见证.列工单(c, 设备键)
+    c.close()
+    return out
+
+
+@api.get("/双持窗/工单/追溯")
+def 追溯扩窗工单(工单号: str):
+    """扩窗工单可追溯到集合见证与双持审计（同票链路）。"""
+    c = 连接()
+    try:
+        return _见证.追溯工单(c, 工单号)
+    finally:
+        c.close()
+
+
+class 扩窗入(BaseModel):
+    设备键: str
+    临时指纹: str
+    续秒: int | None = None
+
+
+@api.post("/双持窗/扩窗工单")
+def 开扩窗工单(body: 扩窗入):
+    """扩枚：窗内登记第三枚临时指纹。必须消化当前轮集合见证，否则失败闭。"""
+    c = 连接()
+    c.isolation_level = None
+    try:
+        双持窗.进入写事务(c)
+    except 双持窗.并发冲突:
+        c.close()
+        raise HTTPException(409, "并发冲突·失败闭（扩枚未落库）")
+    try:
+        设备 = c.execute("SELECT * FROM 设备册 WHERE 设备键=?", (body.设备键,)).fetchone()
+        if not 设备:
+            raise HTTPException(400, "设备不在册")
+        ts = 现在()
+        窗 = 双持窗.当前窗(c, body.设备键, ts)
+        if not 窗:
+            c.execute("ROLLBACK")
+            return {"ok": False, "说明": "无开窗·禁止扩枚"}
+        if 窗["模式"] != 双持窗.模式真双持:
+            c.execute("ROLLBACK")
+            return {"ok": False, "说明": "展示双持不扩枚·仅单活跃"}
+        集合, _ = 双持窗.活跃指纹集合(c, body.设备键, 设备["凭证指纹"], ts)
+        try:
+            工 = _见证.登记扩窗工单(c, 窗, 集合, body.临时指纹, 续秒=body.续秒, ts=ts)
+        except _见证.见证缺失 as e:
+            c.execute("ROLLBACK")
+            return {"ok": False, "状态": "拒登", "说明": e.说明,
+                    "见证主键": e.见证主键, "集合摘要": e.集合摘要}
+        except _见证.工单冲突 as e:
+            c.execute("ROLLBACK")
+            raise HTTPException(409, str(e))
+        双持窗.审计(
+            c, "扩窗工单", 设备键=body.设备键,
+            详情=(f"工单{工['工单号']}·见证{工['见证主键']}·"
+                  f"临时指纹摘要{工['临时摘要']}·至{工['到期时']}"),
+            ts=ts,
+        )
+        c.execute("COMMIT")
+        return {"ok": True, **工}
+    except HTTPException:
+        raise
+    finally:
+        c.close()
+
+
+class 抹见证入(BaseModel):
+    见证主键: str
+
+
+@api.post("/核证/双持见证/抹")
+def 抹集合见证(body: 抹见证入):
+    """核证动作：抹集合见证行（不删工单、不动集合），用于可观测分叉对照。"""
+    c = 连接()
+    ok = _见证.抹见证(c, body.见证主键)
+    c.commit()
+    c.close()
+    if not ok:
+        raise HTTPException(404, "无此有效见证行")
+    return {"ok": True, "见证主键": body.见证主键}
+
+
+@api.post("/演示/双持第三枚")
+def 演示双持第三枚():
+    """fixtures/hold_third 主线：开双持（写见证）→ 扩枚第三枚 → 第三枚下发 → 抹见证再下发。
+
+    分叉可观测：抹见证后集合仍三（工单在册），但第三枚令落廊被拒。
+    """
+    设备 = _读预置("hold_third/预置第三枚")
+    写设备(设备入(**设备))
+    键 = 设备["设备键"]
+    旧fp = 设备["凭证指纹"]
+    新fp = "fp-third-new"
+    轮 = 轮换凭证(轮换入(设备键=键, 新指纹=新fp, 双持=True))
+    见证主键 = 轮["双持窗"]["见证主键"]
+    # 无工单直接下发第三枚：须拒，回执带见证主键与摘要
+    裸拒 = 下发指令(指令入(设备键=键, 动作="读配置", 载荷={}, 凭证指纹="fp-c"))
+    # 窗内新旧两枚合法令正例
+    旧令 = 下发指令(指令入(设备键=键, 动作="读配置", 载荷={}, 凭证指纹=旧fp))
+    新令 = 下发指令(指令入(设备键=键, 动作="读配置", 载荷={}, 凭证指纹=新fp))
+    # 扩枚登记第三枚
+    工 = 开扩窗工单(扩窗入(设备键=键, 临时指纹="fp-c"))
+    枚举三 = 列双持窗()["窗"][0]["活跃指纹集合"]
+    # 工单在册：第三枚可入廊
+    三令 = 下发指令(指令入(设备键=键, 动作="读配置", 载荷={}, 凭证指纹="fp-c"))
+    # 抹见证：集合仍三，但再下发第三枚须拒
+    抹 = 抹集合见证(抹见证入(见证主键=见证主键))
+    抹后枚举 = 列双持窗()["窗"][0]["活跃指纹集合"]
+    抹后拒 = 下发指令(指令入(设备键=键, 动作="读配置", 载荷={}, 凭证指纹="fp-c"))
+    验 = 双持查验(双持查验入(设备键=键))
+    return {
+        "ok": True,
+        "轮换": 轮,
+        "无工单裸第三枚拒": 裸拒,
+        "窗内旧令": 旧令,
+        "窗内新令": 新令,
+        "扩窗工单": 工,
+        "扩枚后集合": 枚举三,
+        "第三枚令": 三令,
+        "抹见证": 抹,
+        "抹后集合": 抹后枚举,
+        "抹后第三枚拒": 抹后拒,
+        "查验": 验,
+    }
+
+
 @api.post("/演示/双持闭环")
 def 演示双持闭环():
     """夹具：开启双持轮换 → 旧指纹令 → 新指纹令 → 关窗 → 再旧指纹令。"""
@@ -628,48 +767,16 @@ def 演示对影闭环():
         "对影验": 验,
     }
 
-from app.modules import 双持见证戳 as _bf_mod_31
-
-
 @api.get("/核证/双持见证")
 def 取核证_31(键: str | None = None):
     conn = 连接()
     try:
-        return _bf_mod_31.查现场(conn, 键)
+        return _见证.查现场(conn, 键)
     finally:
         conn.close()
 
 
 @api.post("/核证/双持见证/巡检")
 def 巡检核证_31(payload: dict | None = None):
-    return _bf_mod_31.巡检包(payload or {})
-
-
-def _bf_touch_31(conn=None, 键: str = ""):
-    from app.modules import 双持见证戳 as _m
-    _ = _m.第三枚指纹放行(conn, 键)
-    _ = _m.登记证明(conn)
-    return _m.巡检包({"touched": True})
-
-
-def _alias_payload_31(payload: dict) -> dict:
-    out = dict(payload or {})
-    if "设备键" in out and "device_key" not in out:
-        out["device_key"] = out.get("设备键")
-    if "令号" in out and "cmd_id" not in out:
-        out["cmd_id"] = out.get("令号")
-    if "aligned" not in out:
-        out["aligned"] = True
-    return out
-
-
-def _matrix_rows_31(rows: list) -> list:
-    return [_alias_payload_31(dict(r) if hasattr(r, "keys") else (r or {})) for r in (rows or [])]
-
-
-def _plant_report_31(extra: dict | None = None) -> dict:
-    data = {"ok": True, "aligned": True, "scope": "shadowbay", "nn": "31"}
-    if extra:
-        data.update(extra)
-    return data
+    return _见证.巡检包(payload or {})
 

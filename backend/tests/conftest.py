@@ -16,7 +16,8 @@ from app import seed
 from app.db import 连接
 from app.main import app
 
-表们 = ["设备册", "影子台", "指令廊", "补投条", "凭证轮", "双持窗", "双持审计", "双持配置"]
+表们 = ["设备册", "影子台", "指令廊", "补投条", "凭证轮", "双持窗", "双持审计",
+        "双持配置", "双持见证戳表", "扩窗工单"]
 
 
 @pytest.fixture()

@@ -1,0 +1,24 @@
+{
+  "nn": "31",
+  "slug": "hold-window-witness-miss",
+  "scene": "in-window-two-valid-commands",
+  "设备键": "dev-hold-dual",
+  "steps": [
+    "入册 fp-dual-old 并开真双持窗轮换到 fp-dual-new",
+    "窗内旧指纹 fp-dual-old 下发：受理",
+    "窗内新指纹 fp-dual-new 下发：受理",
+    "两枚令均携带同一见证主键",
+    "关窗后旧指纹再下发：拒令，集合收敛单指纹"
+  ],
+  "指纹": {
+    "旧": "fp-dual-old",
+    "新": "fp-dual-new"
+  },
+  "期望": {
+    "窗内旧令": "非拒令",
+    "窗内新令": "非拒令",
+    "两枚同见证": true,
+    "关窗后旧令": "拒令",
+    "关窗后集合": ["fp-dual-new"]
+  }
+}
